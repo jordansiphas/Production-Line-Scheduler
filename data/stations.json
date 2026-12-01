@@ -1,0 +1,65 @@
+[
+  {
+    "label": "110 Rear",
+    "left": "110LR",
+    "right": "110RR",
+    "priority": "standard",
+    "row": 3
+  },
+  {
+    "label": "110 Front",
+    "left": "110LF",
+    "right": "110RF",
+    "priority": "standard",
+    "row": 4
+  },
+  {
+    "label": "120",
+    "left": "120LS",
+    "right": "120RS",
+    "priority": "standard",
+    "row": 5
+  },
+  {
+    "label": "140",
+    "left": "140LS",
+    "right": "140RS",
+    "priority": "standard",
+    "row": 6
+  },
+  {
+    "label": "150",
+    "left": "150",
+    "right": null,
+    "priority": "low",
+    "row": 7
+  },
+  {
+    "label": "160",
+    "left": "160LS",
+    "right": "160RS",
+    "priority": "high",
+    "row": 8
+  },
+  {
+    "label": "180 Rear",
+    "left": "180LR",
+    "right": "180RR",
+    "priority": "standard",
+    "row": 9
+  },
+  {
+    "label": "180 Front",
+    "left": "180LF",
+    "right": "180RF",
+    "priority": "standard",
+    "row": 10
+  },
+  {
+    "label": "190",
+    "left": "190LS",
+    "right": "190RS",
+    "priority": "standard",
+    "row": 11
+  }
+]

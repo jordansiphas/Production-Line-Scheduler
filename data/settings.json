@@ -1,0 +1,14 @@
+{
+  "max_retries": 5,
+  "station_locks": [],
+  "station_restrictions": [],
+  "training_pairs": [],
+  "exempt_leads": [],
+  "heavy_stations": [
+    "140LS",
+    "140RS",
+    "160LS",
+    "160RS"
+  ],
+  "enforce_ergonomic_rotation": true
+}

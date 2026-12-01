@@ -1,0 +1,346 @@
+[
+  {
+    "first_name": "Alice",
+    "last_name": "Smith",
+    "role": "operator",
+    "skills": {
+      "110LF": 2,
+      "110RF": 2,
+      "140LS": 2,
+      "140RS": 2
+    }
+  },
+  {
+    "first_name": "Bob",
+    "last_name": "Johnson",
+    "role": "operator",
+    "skills": {
+      "120LS": 2,
+      "140LS": 2,
+      "160LS": 2,
+      "160RS": 2,
+      "190RS": 2
+    }
+  },
+  {
+    "first_name": "Charlie",
+    "last_name": "Williams",
+    "role": "operator",
+    "skills": {
+      "120LS": 2,
+      "160LS": 2,
+      "160RS": 2,
+      "180LR": 3
+    }
+  },
+  {
+    "first_name": "Diana",
+    "last_name": "Brown",
+    "role": "operator",
+    "skills": {
+      "140LS": 2,
+      "140RS": 2,
+      "180LF": 2,
+      "180RF": 2,
+      "190LS": 3,
+      "190RS": 2
+    }
+  },
+  {
+    "first_name": "Evan",
+    "last_name": "Jones",
+    "role": "operator",
+    "skills": {
+      "140RS": 3,
+      "150": 2,
+      "160LS": 2,
+      "160RS": 3,
+      "190LS": 2,
+      "190RS": 2
+    }
+  },
+  {
+    "first_name": "Fiona",
+    "last_name": "Garcia",
+    "role": "operator",
+    "skills": {
+      "120RS": 2,
+      "180LR": 3,
+      "180RR": 2
+    }
+  },
+  {
+    "first_name": "George",
+    "last_name": "Miller",
+    "role": "operator",
+    "skills": {
+      "110LR": 2,
+      "110RR": 2,
+      "110LF": 3,
+      "110RF": 2,
+      "120LS": 2,
+      "120RS": 2,
+      "140LS": 2,
+      "190LS": 3
+    }
+  },
+  {
+    "first_name": "Hannah",
+    "last_name": "Davis",
+    "role": "operator",
+    "skills": {
+      "110LR": 2,
+      "140RS": 3,
+      "180RR": 3,
+      "180LF": 2
+    }
+  },
+  {
+    "first_name": "Ian",
+    "last_name": "Rodriguez",
+    "role": "operator",
+    "skills": {
+      "150": 2,
+      "160LS": 2,
+      "160RS": 2,
+      "180LR": 2,
+      "180RR": 3,
+      "180LF": 3,
+      "180RF": 2,
+      "190LS": 2,
+      "190RS": 3
+    }
+  },
+  {
+    "first_name": "Julia",
+    "last_name": "Martinez",
+    "role": "operator",
+    "skills": {
+      "110RR": 2,
+      "120LS": 3,
+      "120RS": 2,
+      "140LS": 2,
+      "140RS": 2,
+      "150": 2,
+      "160LS": 3,
+      "160RS": 2
+    }
+  },
+  {
+    "first_name": "Kevin",
+    "last_name": "Hernandez",
+    "role": "operator",
+    "skills": {
+      "110LR": 2,
+      "110RR": 2,
+      "110LF": 2,
+      "110RF": 2,
+      "150": 2,
+      "190LS": 3,
+      "190RS": 2
+    }
+  },
+  {
+    "first_name": "Laura",
+    "last_name": "Lopez",
+    "role": "operator",
+    "skills": {
+      "110LR": 2,
+      "110RR": 2,
+      "110LF": 2,
+      "110RF": 2,
+      "150": 2,
+      "160LS": 2,
+      "160RS": 2,
+      "180LR": 2,
+      "180RR": 2,
+      "180LF": 2,
+      "180RF": 2,
+      "190LS": 2,
+      "190RS": 2
+    }
+  },
+  {
+    "first_name": "Mike",
+    "last_name": "Gonzalez",
+    "role": "operator",
+    "skills": {
+      "110RR": 3,
+      "120RS": 2,
+      "180RF": 3
+    }
+  },
+  {
+    "first_name": "Nina",
+    "last_name": "Wilson",
+    "role": "operator",
+    "skills": {
+      "120LS": 2,
+      "120RS": 3,
+      "150": 2,
+      "180LR": 3,
+      "180RR": 2,
+      "180LF": 2,
+      "180RF": 2
+    }
+  },
+  {
+    "first_name": "Oscar",
+    "last_name": "Anderson",
+    "role": "operator",
+    "skills": {
+      "110RF": 2,
+      "180LF": 3
+    }
+  },
+  {
+    "first_name": "Paula",
+    "last_name": "Thomas",
+    "role": "operator",
+    "skills": {
+      "110LR": 3,
+      "110RR": 2,
+      "110LF": 2,
+      "110RF": 3,
+      "150": 2,
+      "160LS": 3,
+      "160RS": 2,
+      "180LF": 3,
+      "180RF": 2
+    }
+  },
+  {
+    "first_name": "Quincy",
+    "last_name": "Taylor",
+    "role": "team_lead",
+    "skills": {
+      "110LR": 2,
+      "110RR": 2,
+      "110LF": 2,
+      "110RF": 2,
+      "120LS": 2,
+      "120RS": 2,
+      "140LS": 2,
+      "140RS": 2,
+      "150": 2,
+      "160LS": 2,
+      "160RS": 2,
+      "180LR": 2,
+      "180RR": 2,
+      "180LF": 2,
+      "180RF": 2,
+      "190LS": 2,
+      "190RS": 2
+    }
+  },
+  {
+    "first_name": "Rachel",
+    "last_name": "Moore",
+    "role": "team_lead",
+    "skills": {
+      "110LR": 2,
+      "110RR": 2,
+      "110LF": 2,
+      "110RF": 2,
+      "120LS": 2,
+      "120RS": 2,
+      "140LS": 2,
+      "140RS": 2,
+      "150": 2,
+      "160LS": 2,
+      "160RS": 2,
+      "180LR": 2,
+      "180RR": 2,
+      "180LF": 2,
+      "180RF": 2,
+      "190LS": 2,
+      "190RS": 2
+    }
+  },
+  {
+    "first_name": "Steve",
+    "last_name": "Jackson",
+    "role": "team_lead",
+    "skills": {
+      "110LR": 2,
+      "110RR": 2,
+      "110LF": 2,
+      "110RF": 2,
+      "120LS": 2,
+      "120RS": 2,
+      "140LS": 2,
+      "140RS": 2,
+      "150": 2,
+      "160LS": 2,
+      "160RS": 2,
+      "180LR": 2,
+      "180RR": 2,
+      "180LF": 2,
+      "180RF": 2,
+      "190LS": 2,
+      "190RS": 2
+    }
+  },
+  {
+    "first_name": "Tina",
+    "last_name": "Martin",
+    "role": "team_lead",
+    "skills": {
+      "110LR": 2,
+      "110RR": 2,
+      "110LF": 2,
+      "110RF": 2,
+      "120LS": 2,
+      "120RS": 2,
+      "140LS": 2,
+      "140RS": 2,
+      "150": 2,
+      "160LS": 3,
+      "160RS": 3,
+      "180LR": 2,
+      "180RR": 2,
+      "180LF": 2,
+      "180RF": 2,
+      "190LS": 2,
+      "190RS": 2
+    }
+  },
+  {
+    "first_name": "Ulysses",
+    "last_name": "Lee",
+    "role": "team_lead",
+    "skills": {
+      "110LR": 2,
+      "110RR": 2,
+      "110LF": 2,
+      "110RF": 2,
+      "120LS": 2,
+      "120RS": 2,
+      "140LS": 2,
+      "140RS": 2,
+      "150": 2,
+      "160LS": 2,
+      "160RS": 2,
+      "180LR": 2,
+      "180RR": 2,
+      "180LF": 2,
+      "180RF": 2,
+      "190LS": 2,
+      "190RS": 2
+    }
+  },
+  {
+    "first_name": "Vera",
+    "last_name": "Perez",
+    "role": "team_lead",
+    "skills": {
+      "110LR": 2,
+      "110RR": 2,
+      "110LF": 2,
+      "110RF": 2,
+      "140LS": 2,
+      "140RS": 2,
+      "150": 2
+    }
+  }
+]

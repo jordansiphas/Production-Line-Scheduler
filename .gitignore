@@ -1,0 +1,26 @@
+# Python bytecode & cache
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Virtual environments
+venv/
+.venv/
+env/
+
+# Testing & coverage
+.pytest_cache/
+.coverage
+
+# Runtime schedule state & exported Excel files
+# (Keeps anonymized crew/history/stations/settings JSONs tracked for the demo)
+data/current_schedule.json
+data/saved_schedules.json
+Schedule_*.xlsx
+~$*.xlsx
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
