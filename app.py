@@ -1,9 +1,13 @@
 """Line Crew Dispatch & Training Matrix Application."""
 
 import datetime
+import importlib
 import pandas as pd
 import scheduler_engine as engine
 import streamlit as st
+
+# Reload engine module on rerun so updates to scheduler_engine.py take effect immediately
+importlib.reload(engine)
 
 st.set_page_config(
     page_title="Line Crew Dispatch & Training Planner", layout="wide"
@@ -22,6 +26,20 @@ tab_schedule, tab_skills, tab_stations, tab_history, tab_settings = st.tabs([
 ])
 
 
+def _extract_manual_tl_support(rot_dict, training_stations, leads_set, ops_set):
+    supported = []
+    for s_code, val in rot_dict.items():
+        if s_code in training_stations:
+            continue
+        workers = engine.parse_station_workers(val)
+        if len(workers) == 2:
+            ops = [w for w in workers if w in ops_set]
+            tls = [w for w in workers if w in leads_set]
+            if len(ops) == 1 and len(tls) == 1:
+                supported.append((s_code, ops[0], tls[0]))
+    return supported
+
+
 def _sync_schedule_state(schedule_obj, r1, r2, leads, operators):
     """Synchronize manual rotation changes across in-memory state and Excel preview."""
     schedule_obj["rot1"] = r1
@@ -30,8 +48,22 @@ def _sync_schedule_state(schedule_obj, r1, r2, leads, operators):
     r1_assigned = {p for val in r1.values() for p in engine.parse_station_workers(val)}
     r2_assigned = {p for val in r2.values() for p in engine.parse_station_workers(val)}
 
-    schedule_obj["rot1_leads"] = [w for w in r1_assigned if w in leads]
-    schedule_obj["rot2_leads"] = [w for w in r2_assigned if w in leads]
+    leads_set = set(leads)
+    ops_set = set(operators)
+    settings_cur = engine.load_settings()
+    tp_r1 = {
+        tp["station"]
+        for tp in settings_cur.get("training_pairs", [])
+        if tp.get("rotation", "Both") in ("Both", "Rotation 1")
+    }
+    tp_r2 = {
+        tp["station"]
+        for tp in settings_cur.get("training_pairs", [])
+        if tp.get("rotation", "Both") in ("Both", "Rotation 2")
+    }
+
+    schedule_obj["rot1_leads"] = [w for w in r1_assigned if w in leads_set]
+    schedule_obj["rot2_leads"] = [w for w in r2_assigned if w in leads_set]
     schedule_obj["floating_leads_rot1"] = [
         ld for ld in leads if ld not in r1_assigned and ld not in absent_set
     ]
@@ -44,6 +76,9 @@ def _sync_schedule_state(schedule_obj, r1, r2, leads, operators):
     schedule_obj["unassigned_ops_rot2"] = [
         op for op in operators if op not in r2_assigned and op not in absent_set
     ]
+    schedule_obj["tl_support_r1"] = _extract_manual_tl_support(r1, tp_r1, leads_set, ops_set)
+    schedule_obj["tl_support_r2"] = _extract_manual_tl_support(r2, tp_r2, leads_set, ops_set)
+
     st.session_state["last_schedule"] = schedule_obj
     st.session_state["schedule_saved"] = False
     st.session_state["last_excel_bytes"] = engine.render_excel_schedule(schedule_obj)
@@ -78,11 +113,14 @@ with tab_schedule:
     if "last_schedule" not in st.session_state:
         saved_sched = engine.load_current_schedule()
         if saved_sched:
-            st.session_state["last_schedule"] = saved_sched
-            st.session_state["last_excel_bytes"] = engine.render_excel_schedule(saved_sched)
-            st.session_state["schedule_saved"] = True
-            st.session_state["active_save_name"] = saved_sched.get("save_name", "Active Shift Schedule")
-            st.session_state["history_committed"] = False
+            try:
+                st.session_state["last_excel_bytes"] = engine.render_excel_schedule(saved_sched)
+                st.session_state["last_schedule"] = saved_sched
+                st.session_state["schedule_saved"] = True
+                st.session_state["active_save_name"] = saved_sched.get("save_name", "Active Shift Schedule")
+                st.session_state["history_committed"] = False
+            except Exception:
+                pass
 
     # -------------------------------------------------------------------------
     # SCHEDULE ARCHIVE & VERSION MANAGER
@@ -241,12 +279,12 @@ with tab_schedule:
                     "Extra operators will be listed as unassigned staff."
                 )
         elif operator_deficit == 0:
-            st.info("Full Staffing: All line stations active. Team Leads remain floating.")
+            st.info("Full Staffing: All line stations active. Team Leads remain floating unless station support is needed.")
         elif operator_deficit <= num_droppable:
             dropped_preview = ", ".join(droppable_labels[:operator_deficit])
             st.warning(
                 f"Deficit of {operator_deficit}: Low-priority station(s) (**{dropped_preview}**) "
-                "left unstaffed. Team Leads remain floating."
+                "left unstaffed. Team Leads remain floating unless station support is needed."
             )
         else:
             leads_needed_count = operator_deficit - num_droppable
@@ -264,8 +302,8 @@ with tab_schedule:
             st.session_state["history_committed"] = False
             st.session_state["last_excel_bytes"] = engine.render_excel_schedule(result)
         except Exception as e:
+            # Render error inline so remaining tabs stay populated and interactive
             st.error(f"Scheduling Error: {e}")
-            st.stop()
 
     if "last_schedule" in st.session_state:
         res = st.session_state["last_schedule"]
@@ -276,6 +314,8 @@ with tab_schedule:
         forced_mirrors = res.get("forced_mirrors", [])
         forced_same = res.get("forced_same", [])
         dropped_stations = res.get("dropped_stations", [])
+        tl_sup_r1 = res.get("tl_support_r1", [])
+        tl_sup_r2 = res.get("tl_support_r2", [])
         max_passes = res.get("max_retries", 5)
 
         def disp(full_name):
@@ -303,6 +343,19 @@ with tab_schedule:
 
         if dropped_stations:
             st.info(f"ℹ️ **Unstaffed Line Position(s):** {', '.join(dropped_stations)} dropped due to call-off priority.")
+
+        if tl_sup_r1 or tl_sup_r2:
+            sup_parts = []
+            if tl_sup_r1:
+                r1_items = ", ".join(f"{disp(op)}/{disp(tl)} ({s})" for s, op, tl in tl_sup_r1)
+                sup_parts.append(f"**1st Rot:** {r1_items}")
+            if tl_sup_r2:
+                r2_items = ", ".join(f"{disp(op)}/{disp(tl)} ({s})" for s, op, tl in tl_sup_r2)
+                sup_parts.append(f"**2nd Rot:** {r2_items}")
+            st.info(
+                "🛡️ **Team Lead Station Support Active:** Remaining operator(s) paired with a Team Lead "
+                f"due to station skill or constraint bottleneck — {' | '.join(sup_parts)}"
+            )
 
         if forced_mirrors:
             mirror_strs = [f"{disp(w)} ({s})" for w, s in forced_mirrors]
@@ -363,74 +416,79 @@ with tab_schedule:
                     key="swap_rot_sel",
                 )
                 working_pool = sorted([w for w in all_workers if w not in res.get("absent_workers", absent)])
-                swap_w1 = st.selectbox("Worker 1:", options=working_pool, key="sw_w1")
-                swap_w2 = st.selectbox(
-                    "Worker 2:",
-                    options=working_pool,
-                    index=min(1, len(working_pool) - 1),
-                    key="sw_w2",
-                )
+                if len(working_pool) >= 2:
+                    swap_w1 = st.selectbox("Worker 1:", options=working_pool, key="sw_w1")
+                    swap_w2 = st.selectbox(
+                        "Worker 2:",
+                        options=working_pool,
+                        index=1,
+                        key="sw_w2",
+                    )
 
-                if st.button("🔀 Execute Swap", type="secondary"):
-                    if swap_w1 != swap_w2:
-                        target_rots = []
-                        if swap_rot in ("Rotation 1", "Both Rotations"):
-                            target_rots.append(rot1)
-                        if swap_rot in ("Rotation 2", "Both Rotations"):
-                            target_rots.append(rot2)
+                    if st.button("🔀 Execute Swap", type="secondary"):
+                        if swap_w1 != swap_w2:
+                            target_rots = []
+                            if swap_rot in ("Rotation 1", "Both Rotations"):
+                                target_rots.append(rot1)
+                            if swap_rot in ("Rotation 2", "Both Rotations"):
+                                target_rots.append(rot2)
 
-                        for target_dict in target_rots:
-                            st1 = next(
-                                (s for s, val in target_dict.items() if swap_w1 in engine.parse_station_workers(val)),
-                                None,
-                            )
-                            st2 = next(
-                                (s for s, val in target_dict.items() if swap_w2 in engine.parse_station_workers(val)),
-                                None,
-                            )
-                            if st1 and st2 and st1 != st2:
-                                w_list1 = [
-                                    swap_w2 if w == swap_w1 else w
-                                    for w in engine.parse_station_workers(target_dict[st1])
-                                ]
-                                w_list2 = [
-                                    swap_w1 if w == swap_w2 else w
-                                    for w in engine.parse_station_workers(target_dict[st2])
-                                ]
-                                target_dict[st1] = "/".join(w_list1)
-                                target_dict[st2] = "/".join(w_list2)
-                            elif st1 and not st2:
-                                w_list1 = [
-                                    swap_w2 if w == swap_w1 else w
-                                    for w in engine.parse_station_workers(target_dict[st1])
-                                ]
-                                target_dict[st1] = "/".join(w_list1)
-                            elif st2 and not st1:
-                                w_list2 = [
-                                    swap_w1 if w == swap_w2 else w
-                                    for w in engine.parse_station_workers(target_dict[st2])
-                                ]
-                                target_dict[st2] = "/".join(w_list2)
+                            for target_dict in target_rots:
+                                st1 = next(
+                                    (s for s, val in target_dict.items() if swap_w1 in engine.parse_station_workers(val)),
+                                    None,
+                                )
+                                st2 = next(
+                                    (s for s, val in target_dict.items() if swap_w2 in engine.parse_station_workers(val)),
+                                    None,
+                                )
+                                if st1 and st2 and st1 != st2:
+                                    w_list1 = [
+                                        swap_w2 if w == swap_w1 else w
+                                        for w in engine.parse_station_workers(target_dict[st1])
+                                    ]
+                                    w_list2 = [
+                                        swap_w1 if w == swap_w2 else w
+                                        for w in engine.parse_station_workers(target_dict[st2])
+                                    ]
+                                    target_dict[st1] = "/".join(w_list1)
+                                    target_dict[st2] = "/".join(w_list2)
+                                elif st1 and not st2:
+                                    w_list1 = [
+                                        swap_w2 if w == swap_w1 else w
+                                        for w in engine.parse_station_workers(target_dict[st1])
+                                    ]
+                                    target_dict[st1] = "/".join(w_list1)
+                                elif st2 and not st1:
+                                    w_list2 = [
+                                        swap_w1 if w == swap_w2 else w
+                                        for w in engine.parse_station_workers(target_dict[st2])
+                                    ]
+                                    target_dict[st2] = "/".join(w_list2)
 
-                        _sync_schedule_state(res, rot1, rot2, team_leads, operators)
-                        st.success(f"Swapped {swap_w1} and {swap_w2}!")
-                        st.rerun()
+                            _sync_schedule_state(res, rot1, rot2, team_leads, operators)
+                            st.success(f"Swapped {swap_w1} and {swap_w2}!")
+                            st.rerun()
+                else:
+                    st.caption("At least 2 present crew members are required to execute a swap.")
 
             with col_override:
                 st.markdown("##### 🎯 Station Position Override")
                 st.caption("Assign any operator to a station, or force one operator to cover multiple stations.")
                 all_codes = engine.get_all_station_codes(stations_cfg)
                 target_station = st.selectbox("Select Station Code:", options=all_codes, key="override_st_code")
-                avail_options = ["— (Unstaffed)"] + sorted(all_workers)
 
                 cur_r1 = rot1.get(target_station, "")
                 cur_r2 = rot2.get(target_station, "")
 
-                idx_r1 = avail_options.index(cur_r1) if cur_r1 in avail_options else 0
-                idx_r2 = avail_options.index(cur_r2) if cur_r2 in avail_options else 0
+                opts_r1 = ["— (Unstaffed)"] + ([cur_r1] if "/" in cur_r1 else []) + sorted(all_workers)
+                opts_r2 = ["— (Unstaffed)"] + ([cur_r2] if "/" in cur_r2 else []) + sorted(all_workers)
 
-                new_r1 = st.selectbox("1st Rotation Assignee:", options=avail_options, index=idx_r1, key="over_r1")
-                new_r2 = st.selectbox("2nd Rotation Assignee:", options=avail_options, index=idx_r2, key="over_r2")
+                idx_r1 = opts_r1.index(cur_r1) if cur_r1 in opts_r1 else 0
+                idx_r2 = opts_r2.index(cur_r2) if cur_r2 in opts_r2 else 0
+
+                new_r1 = st.selectbox("1st Rotation Assignee:", options=opts_r1, index=idx_r1, key="over_r1")
+                new_r2 = st.selectbox("2nd Rotation Assignee:", options=opts_r2, index=idx_r2, key="over_r2")
 
                 if st.button("💾 Apply Station Override", type="secondary"):
                     rot1[target_station] = "" if new_r1 == "— (Unstaffed)" else new_r1

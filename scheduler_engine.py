@@ -112,14 +112,15 @@ BORDER_ABSENT = Border(
 
 ALIGN_CENTER = Alignment(horizontal="center", vertical="center")
 
-INELIGIBLE_COST = 1_000_000
+INELIGIBLE_COST = 50_000_000
+UNCERTIFIED_LEAD_EMERGENCY_COST = 2_000_000
 LOCKED_IN_COST = -500_000
+LEAD_LINE_COST = 200_000
 SAME_STATION_PENALTY = 100_000
 MIRROR_STATION_PENALTY = 25_000
 EXEMPT_LEAD_PENALTY = 15_000
 HEAVY_FATIGUE_PENALTY = 5_000
 LEAD_REPEAT_SHIFT_PENALTY = 2_000
-LEAD_LINE_COST = 1_000
 
 
 # ---------------------------------------------------------------------------
@@ -455,10 +456,23 @@ def solve_rotation(
     settings=None,
     prev_shift_leads=None,
     noise=0.5,
+    num_base_slots=None,
+    allow_uncertified_lead_emergency=False,
 ):
-    """Assign qualified personnel to station slots via minimum-cost matching."""
+    """Assign qualified personnel to station slots via minimum-cost matching.
+
+    When constraints or skill gaps prevent operators from staffing every base
+    station, certified Team Leads step in to cover bottlenecked stations and
+    pair with any remaining unrestricted operator ("Operator/TeamLead").
+    """
     if not slot_station_codes:
         return {}, [], []
+
+    if num_base_slots is None:
+        num_base_slots = len(slot_station_codes)
+
+    base_slot_set = set(slot_station_codes[:num_base_slots])
+    worker_set = set(worker_names)
 
     settings = settings or {}
     locks = settings.get("station_locks", [])
@@ -468,20 +482,39 @@ def solve_rotation(
     prev_leads = set(prev_shift_leads or [])
     ergonomics_on = settings.get("enforce_ergonomic_rotation", True)
 
-    lock_map = {}
     restricted_pairs = set()
     target_label = f"Rotation {rotation_idx}"
-
-    for item in locks:
-        if item.get("rotation", "Both") in ("Both", target_label):
-            lock_map[item["worker"]] = item["station"]
 
     for item in restrictions:
         if item.get("rotation", "Both") in ("Both", target_label):
             restricted_pairs.add((item["worker"], item["station"]))
 
+    # Enforce active station locks only when the target station is an open base slot
+    # and not already claimed by another present worker or blacklisted for that worker.
+    lock_map = {}
+    claimed_lock_stations = set()
+    for item in locks:
+        if item.get("rotation", "Both") in ("Both", target_label):
+            w_lk = item.get("worker")
+            s_lk = item.get("station")
+            if (
+                w_lk in worker_set
+                and w_lk not in lock_map
+                and s_lk in base_slot_set
+                and s_lk not in claimed_lock_stations
+                and (w_lk, s_lk) not in restricted_pairs
+            ):
+                lock_map[w_lk] = s_lk
+                claimed_lock_stations.add(s_lk)
+
     n_workers = len(worker_names)
     n_slots = len(slot_station_codes)
+    if n_workers < n_slots:
+        raise RuntimeError(
+            f"Staffing bottleneck: {n_slots} station slots require coverage, "
+            f"but only {n_workers} personnel are available."
+        )
+
     cost = np.zeros((n_workers, n_slots))
 
     for i, w in enumerate(worker_names):
@@ -494,23 +527,37 @@ def solve_rotation(
         locked_station = lock_map.get(w)
 
         for j, s in enumerate(slot_station_codes):
+            is_extra_slot = j >= num_base_slots
+
             if locked_station:
-                cost[i, j] = LOCKED_IN_COST if s == locked_station else INELIGIBLE_COST
+                if s == locked_station and not is_extra_slot:
+                    cost[i, j] = LOCKED_IN_COST
+                else:
+                    cost[i, j] = INELIGIBLE_COST
+                continue
+
+            if is_lead and is_extra_slot:
+                cost[i, j] = INELIGIBLE_COST
                 continue
 
             if (w, s) in restricted_pairs:
                 cost[i, j] = INELIGIBLE_COST
                 continue
 
-            if skills.get(s, 0) < 2:
-                cost[i, j] = INELIGIBLE_COST
-                continue
-
-            prior_shifts = history_dict.get(w, {}).get(s, 0.0)
-            c = prior_shifts + np.random.uniform(0, noise)
+            is_certified = skills.get(s, 0) >= 2
+            if not is_certified:
+                if is_lead and allow_uncertified_lead_emergency and not is_extra_slot:
+                    c = UNCERTIFIED_LEAD_EMERGENCY_COST + np.random.uniform(0, noise)
+                else:
+                    cost[i, j] = INELIGIBLE_COST
+                    continue
+            else:
+                prior_shifts = history_dict.get(w, {}).get(s, 0.0)
+                c = prior_shifts + np.random.uniform(0, noise)
+                if is_lead:
+                    c += LEAD_LINE_COST
 
             if is_lead:
-                c += LEAD_LINE_COST
                 if w in exempt_leads:
                     c += EXEMPT_LEAD_PENALTY
                 if w in prev_leads:
@@ -530,6 +577,7 @@ def solve_rotation(
     station_lists = {}
     forced_mirrors = []
     forced_same = []
+    assigned_workers = set()
 
     for wi, si in zip(w_idx, s_idx):
         assigned_cost = cost[wi, si]
@@ -538,15 +586,107 @@ def solve_rotation(
 
         if assigned_cost >= INELIGIBLE_COST:
             raise RuntimeError(
-                f"Staffing bottleneck: Cannot staff '{s_code}'. Restrictions, locks, or skill gaps leave no qualified personnel."
+                f"Staffing bottleneck: Cannot staff '{s_code}'. Restrictions, locks, or absences "
+                "leave zero eligible operators or Team Leads."
             )
 
-        if assigned_cost >= SAME_STATION_PENALTY:
+        is_lead = crew_dict[w_name].get("role") == "team_lead"
+        effective_rot_cost = assigned_cost
+        if is_lead:
+            if effective_rot_cost >= UNCERTIFIED_LEAD_EMERGENCY_COST:
+                effective_rot_cost -= UNCERTIFIED_LEAD_EMERGENCY_COST
+            else:
+                effective_rot_cost -= LEAD_LINE_COST
+            if w_name in exempt_leads:
+                effective_rot_cost -= EXEMPT_LEAD_PENALTY
+            if w_name in prev_leads:
+                effective_rot_cost -= LEAD_REPEAT_SHIFT_PENALTY
+
+        if effective_rot_cost >= SAME_STATION_PENALTY:
             forced_same.append((w_name, s_code))
-        elif assigned_cost >= MIRROR_STATION_PENALTY:
+        elif effective_rot_cost >= MIRROR_STATION_PENALTY:
             forced_mirrors.append((w_name, s_code))
 
         station_lists.setdefault(s_code, []).append(w_name)
+        assigned_workers.add(w_name)
+
+    # Secondary Matching: Pair any remaining unrestricted operator(s) with Team Leads
+    # assigned to cover bottlenecked base stations ("Operator/TeamLead").
+    tl_stations = [
+        s_code
+        for s_code, workers in station_lists.items()
+        if len(workers) == 1 and crew_dict.get(workers[0], {}).get("role") == "team_lead"
+    ]
+    remaining_ops = [
+        w
+        for w in worker_names
+        if w not in assigned_workers and crew_dict.get(w, {}).get("role") == "operator"
+    ]
+
+    if tl_stations and remaining_ops:
+        for tl_s in tl_stations:
+            can_any_rem_stand = any(
+                (op, tl_s) not in restricted_pairs and lock_map.get(op) in (None, tl_s)
+                for op in remaining_ops
+            )
+            if not can_any_rem_stand:
+                for idx_op, rem_op in enumerate(list(remaining_ops)):
+                    swapped = False
+                    for other_s, workers in station_lists.items():
+                        if len(workers) != 1:
+                            continue
+                        cur_op = workers[0]
+                        if crew_dict.get(cur_op, {}).get("role") != "operator":
+                            continue
+                        if lock_map.get(cur_op) is not None or (cur_op, tl_s) in restricted_pairs:
+                            continue
+                        if (rem_op, other_s) in restricted_pairs or lock_map.get(rem_op) not in (None, other_s):
+                            continue
+                        if crew_dict[rem_op].get("skills", {}).get(other_s, 0) >= 2:
+                            station_lists[other_s] = [rem_op]
+                            remaining_ops[idx_op] = cur_op
+                            swapped = True
+                            break
+                    if swapped:
+                        break
+
+        sup_cost = np.zeros((len(remaining_ops), len(tl_stations)))
+        for i, op in enumerate(remaining_ops):
+            prev_s = prev_assignments.get(op) if prev_assignments else None
+            mirror_s = mirror_map.get(prev_s) if (mirror_map and prev_s) else None
+            locked_station = lock_map.get(op)
+
+            for j, s in enumerate(tl_stations):
+                if locked_station and locked_station != s:
+                    sup_cost[i, j] = INELIGIBLE_COST
+                    continue
+                if (op, s) in restricted_pairs:
+                    sup_cost[i, j] = INELIGIBLE_COST
+                    continue
+
+                c = history_dict.get(op, {}).get(s, 0.0) + np.random.uniform(0, noise)
+                if prev_s and s == prev_s:
+                    c += SAME_STATION_PENALTY
+                elif mirror_s and s == mirror_s:
+                    c += MIRROR_STATION_PENALTY
+                if ergonomics_on and prev_s in heavy_stations and s in heavy_stations:
+                    c += HEAVY_FATIGUE_PENALTY
+                sup_cost[i, j] = c
+
+        op_idx, st_idx = linear_sum_assignment(sup_cost)
+        for oi, si in zip(op_idx, st_idx):
+            c_val = sup_cost[oi, si]
+            if c_val >= INELIGIBLE_COST:
+                continue
+            op_name = remaining_ops[oi]
+            s_code = tl_stations[si]
+            tl_name = station_lists[s_code][0]
+            station_lists[s_code] = [op_name, tl_name]
+
+            if c_val >= SAME_STATION_PENALTY:
+                forced_same.append((op_name, s_code))
+            elif c_val >= MIRROR_STATION_PENALTY:
+                forced_mirrors.append((op_name, s_code))
 
     assignment = {s_code: "/".join(workers) for s_code, workers in station_lists.items()}
     return assignment, forced_mirrors, forced_same
@@ -570,6 +710,7 @@ def generate_schedule(absent_workers=None, max_retries=None):
 
     present_operators = [w for w in operators if w not in absent]
     available_leads = [w for w in team_leads if w not in absent]
+    present_workers_set = set(present_operators) | set(available_leads)
 
     all_station_codes = get_all_station_codes(stations_cfg)
     high_priority_codes = get_high_priority_codes(stations_cfg)
@@ -612,15 +753,25 @@ def generate_schedule(absent_workers=None, max_retries=None):
 
     operator_deficit = max(0, effective_operator_demand - len(present_operators))
     training_station_codes = set(tp_st1.keys()) | set(tp_st2.keys())
+    locked_station_codes = {
+        lk.get("station")
+        for lk in settings.get("station_locks", [])
+        if lk.get("worker") in present_workers_set and lk.get("station") in all_station_codes
+    }
 
-    droppable_stations = []
+    unlocked_low_stations = []
+    locked_low_stations = []
     for st in stations_cfg:
         if str(st.get("priority", "")).strip().lower() == "low":
-            if st.get("left") and st["left"] not in training_station_codes:
-                droppable_stations.append(st["left"])
-            if st.get("right") and st["right"] not in training_station_codes:
-                droppable_stations.append(st["right"])
+            for side_key in ("left", "right"):
+                code = st.get(side_key)
+                if code and code not in training_station_codes:
+                    if code in locked_station_codes:
+                        locked_low_stations.append(code)
+                    else:
+                        unlocked_low_stations.append(code)
 
+    droppable_stations = unlocked_low_stations + locked_low_stations
     stations_to_drop_count = min(operator_deficit, len(droppable_stations))
     dropped_stations = droppable_stations[:stations_to_drop_count]
     active_stations = [s for s in all_station_codes if s not in dropped_stations]
@@ -645,21 +796,67 @@ def generate_schedule(absent_workers=None, max_retries=None):
     open_ops_r1 = [w for w in present_operators if w not in tp_w1]
     surplus_r1 = max(0, len(open_ops_r1) - len(open_stations_r1))
     extra_high_r1 = [s for s in high_priority_codes if s in open_stations_r1][:surplus_r1]
-    pool1 = open_ops_r1 + (available_floating_leads_r1 if leads_needed > 0 else [])
+    leads_needed_r1 = max(0, len(open_stations_r1) - len(open_ops_r1))
 
     open_stations_r2 = [s for s in active_stations if s not in tp_st2]
     open_ops_r2 = [w for w in present_operators if w not in tp_w2]
     surplus_r2 = max(0, len(open_ops_r2) - len(open_stations_r2))
     extra_high_r2 = [s for s in high_priority_codes if s in open_stations_r2][:surplus_r2]
-    pool2 = open_ops_r2 + (available_floating_leads_r2 if leads_needed > 0 else [])
+    leads_needed_r2 = max(0, len(open_stations_r2) - len(open_ops_r2))
 
-    def solve_with_surplus_fallback(pool, base_stations, extra_high, rot_idx, prev_map=None, prev_leads=None):
-        """Try staffing base + high-priority surplus slots; step down extra slots if skill gaps prevent 2nd operator."""
+    def _count_assigned_leads(assignment_dict):
+        return sum(
+            1
+            for val in assignment_dict.values()
+            for w in parse_station_workers(val)
+            if crew_dict.get(w, {}).get("role") == "team_lead"
+        )
+
+    def _extract_tl_support(open_assignment_dict):
+        supported = []
+        for s_code, val in open_assignment_dict.items():
+            workers = parse_station_workers(val)
+            if len(workers) == 2:
+                ops = [w for w in workers if crew_dict.get(w, {}).get("role") == "operator"]
+                tls = [w for w in workers if crew_dict.get(w, {}).get("role") == "team_lead"]
+                if len(ops) == 1 and len(tls) == 1:
+                    supported.append((s_code, ops[0], tls[0]))
+        return supported
+
+    def solve_with_surplus_fallback(
+        open_ops,
+        floating_leads,
+        rot_leads_needed,
+        base_stations,
+        extra_high,
+        rot_idx,
+        prev_map=None,
+        prev_leads=None,
+    ):
+        """Staff with certified operators first; fall back to Team Lead station support on bottlenecks."""
+        target_rot = f"Rotation {rot_idx}"
+        locked_leads = [
+            ld
+            for ld in floating_leads
+            if any(
+                lk.get("worker") == ld
+                and lk.get("station") in base_stations
+                and lk.get("rotation", "Both") in ("Both", target_rot)
+                for lk in settings.get("station_locks", [])
+            )
+        ]
+        base_leads = floating_leads if rot_leads_needed > 0 else locked_leads
+        allowed_base_leads = max(rot_leads_needed, len(locked_leads))
+        base_pool = open_ops + base_leads
+
+        # Stage 1: Operators + only the leads strictly needed for numerical headcount deficit
         for k in range(len(extra_high), -1, -1):
             candidate_slots = base_stations + extra_high[:k]
+            if len(base_pool) < len(candidate_slots):
+                continue
             try:
-                return solve_rotation(
-                    pool,
+                res = solve_rotation(
+                    base_pool,
                     candidate_slots,
                     crew_dict,
                     history,
@@ -668,15 +865,74 @@ def generate_schedule(absent_workers=None, max_retries=None):
                     mirror_map=mirror_map,
                     settings=settings,
                     prev_shift_leads=prev_leads,
+                    num_base_slots=len(base_stations),
+                    allow_uncertified_lead_emergency=False,
                 )
+                if _count_assigned_leads(res[0]) <= allowed_base_leads:
+                    return res
             except RuntimeError:
-                if k == 0:
-                    raise
+                pass
+
+        # Stage 2 (Certified TL Support) & Stage 3 (Emergency Uncertified TL Support if all certified TLs blocked)
+        full_pool = open_ops + floating_leads
+        last_stage_err = None
+        for emergency_flag in (False, True):
+            try:
+                base_res = solve_rotation(
+                    full_pool,
+                    base_stations,
+                    crew_dict,
+                    history,
+                    rotation_idx=rot_idx,
+                    prev_assignments=prev_map,
+                    mirror_map=mirror_map,
+                    settings=settings,
+                    prev_shift_leads=prev_leads,
+                    num_base_slots=len(base_stations),
+                    allow_uncertified_lead_emergency=emergency_flag,
+                )
+            except RuntimeError as err:
+                last_stage_err = err
+                continue
+
+            min_tls = _count_assigned_leads(base_res[0])
+            for k in range(len(extra_high), 0, -1):
+                candidate_slots = base_stations + extra_high[:k]
+                if len(full_pool) < len(candidate_slots):
+                    continue
+                try:
+                    res = solve_rotation(
+                        full_pool,
+                        candidate_slots,
+                        crew_dict,
+                        history,
+                        rotation_idx=rot_idx,
+                        prev_assignments=prev_map,
+                        mirror_map=mirror_map,
+                        settings=settings,
+                        prev_shift_leads=prev_leads,
+                        num_base_slots=len(base_stations),
+                        allow_uncertified_lead_emergency=emergency_flag,
+                    )
+                    if _count_assigned_leads(res[0]) <= min_tls:
+                        return res
+                except RuntimeError:
+                    pass
+            return base_res
+
+        if last_stage_err is not None:
+            raise last_stage_err
+        raise RuntimeError("Staffing bottleneck: Unable to staff all active stations.")
 
     for attempt in range(1, total_attempts + 1):
         try:
             rot1_open, _, _ = solve_with_surplus_fallback(
-                pool1, open_stations_r1, extra_high_r1, rot_idx=1
+                open_ops_r1,
+                available_floating_leads_r1,
+                leads_needed_r1,
+                open_stations_r1,
+                extra_high_r1,
+                rot_idx=1,
             )
 
             rot1 = dict(rot1_open)
@@ -689,7 +945,7 @@ def generate_schedule(absent_workers=None, max_retries=None):
             floating_leads_rot1 = [ld for ld in available_floating_leads_r1 if ld not in rot1_leads]
             unassigned_ops_rot1 = [w for w in present_operators if w not in rot1_assigned]
 
-            # Record all non-training Rotation 1 assignments (including doubled surplus stations)
+            # Record all non-training Rotation 1 assignments (including doubled surplus & TL-supported stations)
             w_to_rot1 = {}
             for s, val in rot1.items():
                 if s not in tp_st1:
@@ -697,7 +953,9 @@ def generate_schedule(absent_workers=None, max_retries=None):
                         w_to_rot1[worker] = s
 
             rot2_open, forced_mirrors, forced_same = solve_with_surplus_fallback(
-                pool2,
+                open_ops_r2,
+                available_floating_leads_r2,
+                leads_needed_r2,
                 open_stations_r2,
                 extra_high_r2,
                 rot_idx=2,
@@ -715,8 +973,20 @@ def generate_schedule(absent_workers=None, max_retries=None):
             floating_leads_rot2 = [ld for ld in available_floating_leads_r2 if ld not in rot2_leads]
             unassigned_ops_rot2 = [w for w in present_operators if w not in rot2_assigned]
 
-            surplus_stations_r1 = [s for s, val in rot1_open.items() if "/" in str(val)]
-            surplus_stations_r2 = [s for s, val in rot2_open.items() if "/" in str(val)]
+            surplus_stations_r1 = [
+                s
+                for s, val in rot1_open.items()
+                if len(parse_station_workers(val)) == 2
+                and all(crew_dict.get(w, {}).get("role") == "operator" for w in parse_station_workers(val))
+            ]
+            surplus_stations_r2 = [
+                s
+                for s, val in rot2_open.items()
+                if len(parse_station_workers(val)) == 2
+                and all(crew_dict.get(w, {}).get("role") == "operator" for w in parse_station_workers(val))
+            ]
+            tl_support_r1 = _extract_tl_support(rot1_open)
+            tl_support_r2 = _extract_tl_support(rot2_open)
 
             penalty_score = (len(forced_same) * 100) + (len(forced_mirrors) * 10)
 
@@ -731,6 +1001,8 @@ def generate_schedule(absent_workers=None, max_retries=None):
                 "unassigned_ops_rot2": unassigned_ops_rot2,
                 "surplus_stations_r1": surplus_stations_r1,
                 "surplus_stations_r2": surplus_stations_r2,
+                "tl_support_r1": tl_support_r1,
+                "tl_support_r2": tl_support_r2,
                 "forced_mirrors": forced_mirrors,
                 "forced_same": forced_same,
                 "active_stations": active_stations,
@@ -803,7 +1075,8 @@ def render_excel_schedule(
         stations_cfg = res.get("stations_cfg", [])
         display_name_map = res.get("display_name_map", {})
         crew_dict = crew_dict or res.get("crew_dict")
-        absent_workers = absent_workers or res.get("absent_workers", [])
+        if absent_workers is None:
+            absent_workers = res.get("absent_workers")
 
     try:
         sheet_title = datetime.datetime.strptime(schedule_ts[:10], "%Y-%m-%d").strftime("%m-%d-%y")
@@ -832,9 +1105,16 @@ def render_excel_schedule(
     r1_assigned = {w for val in rot1.values() for w in parse_station_workers(val)}
     r2_assigned = {w for val in rot2.values() for w in parse_station_workers(val)}
 
-    if not absent_workers:
-        scheduled_set = r1_assigned | r2_assigned | set(floating_leads_rot1 or []) | set(floating_leads_rot2 or [])
-        absent_workers = [w for w in crew_dict.keys() if w and w not in scheduled_set]
+    if absent_workers is None:
+        present_set = (
+            r1_assigned
+            | r2_assigned
+            | set(floating_leads_rot1 or [])
+            | set(floating_leads_rot2 or [])
+            | set(unassigned_ops_rot1 or [])
+            | set(unassigned_ops_rot2 or [])
+        )
+        absent_workers = [w for w in crew_dict.keys() if w and w not in present_set]
 
     absent_set = set(absent_workers)
     if unassigned_ops_rot1 is None:
