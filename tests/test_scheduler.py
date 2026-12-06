@@ -173,3 +173,75 @@ def test_excel_zero_absences_does_not_mark_unassigned_operator_absent(isolated_e
     assert ws.cell(6, 6).value == "Charlie"
     assert ws.cell(6, 3).value == "None"
     assert ws.cell(6, 7).value == "None"
+
+
+@pytest.mark.parametrize("pin_rot", ["Rotation 1", "Rotation 2"])
+def test_single_rotation_pin_prevents_same_station_in_other_rotation(isolated_env, pin_rot):
+    """Pinning an operator in Rotation 1 or Rotation 2 prevents placing them in that station in the other rotation."""
+    engine.save_stations([
+        {"label": "Station 1", "left": "ST1_L", "right": "ST1_R", "priority": "high", "row": 3},
+        {"label": "Station 2", "left": "ST2", "right": None, "priority": "standard", "row": 4},
+    ])
+    engine.save_crew([
+        {"first_name": "Alice", "last_name": "One", "role": "operator", "skills": {"ST1_L": 2, "ST1_R": 2, "ST2": 2}},
+        {"first_name": "Bob", "last_name": "Two", "role": "operator", "skills": {"ST1_L": 2, "ST1_R": 2, "ST2": 2}},
+        {"first_name": "Charlie", "last_name": "Three", "role": "operator", "skills": {"ST1_L": 2, "ST1_R": 2, "ST2": 2}},
+        {"first_name": "Diana", "last_name": "Four", "role": "operator", "skills": {"ST1_L": 2, "ST1_R": 2, "ST2": 2}},
+        {"first_name": "Quincy", "last_name": "Lead", "role": "team_lead", "skills": {"ST1_L": 3, "ST1_R": 3, "ST2": 3}},
+    ])
+    engine.save_settings({
+        "station_locks": [{"worker": "Alice One", "station": "ST1_L", "rotation": pin_rot}],
+        "station_restrictions": [],
+        "training_pairs": [],
+        "exempt_leads": [],
+        "heavy_stations": [],
+        "enforce_ergonomic_rotation": True,
+        "max_retries": 5,
+    })
+
+    for _ in range(25):
+        res = engine.generate_schedule(absent_workers=[])
+        r1_w = engine.parse_station_workers(res["rot1"]["ST1_L"])
+        r2_w = engine.parse_station_workers(res["rot2"]["ST1_L"])
+        if pin_rot == "Rotation 1":
+            assert "Alice One" in r1_w
+            assert "Alice One" not in r2_w
+        else:
+            assert "Alice One" in r2_w
+            assert "Alice One" not in r1_w
+
+
+@pytest.mark.parametrize("tp_rot", ["Rotation 1", "Rotation 2"])
+def test_single_rotation_training_pair_prevents_same_station_in_other_rotation(isolated_env, tp_rot):
+    """Trainees and trainers in Rotation 1 or Rotation 2 are blocked from repeating that station in the other rotation."""
+    engine.save_stations([
+        {"label": "Station 1", "left": "ST1_L", "right": "ST1_R", "priority": "high", "row": 3},
+        {"label": "Station 2", "left": "ST2", "right": None, "priority": "standard", "row": 4},
+    ])
+    engine.save_crew([
+        {"first_name": "Alice", "last_name": "One", "role": "operator", "skills": {"ST1_R": 2, "ST2": 2}},
+        {"first_name": "Bob", "last_name": "Two", "role": "operator", "skills": {"ST1_L": 3, "ST1_R": 2, "ST2": 2}},
+        {"first_name": "Charlie", "last_name": "Three", "role": "operator", "skills": {"ST1_L": 2, "ST1_R": 2, "ST2": 2}},
+        {"first_name": "Diana", "last_name": "Four", "role": "operator", "skills": {"ST1_L": 2, "ST1_R": 2, "ST2": 2}},
+        {"first_name": "Quincy", "last_name": "Lead", "role": "team_lead", "skills": {"ST1_L": 3, "ST1_R": 3, "ST2": 3}},
+    ])
+    engine.save_settings({
+        "station_locks": [],
+        "station_restrictions": [],
+        "training_pairs": [{"station": "ST1_L", "trainee": "Alice One", "trainer": "Bob Two", "rotation": tp_rot}],
+        "exempt_leads": [],
+        "heavy_stations": [],
+        "enforce_ergonomic_rotation": True,
+        "max_retries": 5,
+    })
+
+    for _ in range(25):
+        res = engine.generate_schedule(absent_workers=[])
+        r1_w = set(engine.parse_station_workers(res["rot1"]["ST1_L"]))
+        r2_w = set(engine.parse_station_workers(res["rot2"]["ST1_L"]))
+        if tp_rot == "Rotation 1":
+            assert r1_w == {"Alice One", "Bob Two"}
+            assert r2_w.isdisjoint({"Alice One", "Bob Two"})
+        else:
+            assert r2_w == {"Alice One", "Bob Two"}
+            assert r1_w.isdisjoint({"Alice One", "Bob Two"})

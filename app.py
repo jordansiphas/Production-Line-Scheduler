@@ -916,11 +916,21 @@ with tab_settings:
         value=settings.get("enforce_ergonomic_rotation", True),
     )
 
+   # In Tab 5 locks_editor & training_editor column_config, you can also order options as:
+    # options=["Rotation 1", "Rotation 2", "Both"]
+
     if st.button("💾 Save All Advanced Settings", type="primary"):
+        if not edited_training.empty:
+            edited_training["rotation"] = edited_training["rotation"].fillna("Rotation 1")
         clean_training = edited_training.dropna(subset=["station", "trainee", "trainer"]).to_dict(orient="records")
         clean_training = [tp for tp in clean_training if tp["trainee"] != tp["trainer"]]
 
+        if not edited_locks.empty:
+            edited_locks["rotation"] = edited_locks["rotation"].fillna("Rotation 1")
         clean_locks = edited_locks.dropna(subset=["worker", "station"]).to_dict(orient="records")
+
+        if not edited_restr.empty:
+            edited_restr["rotation"] = edited_restr["rotation"].fillna("Both")
         clean_restr = edited_restr.dropna(subset=["worker", "station"]).to_dict(orient="records")
 
         updated_settings = {
